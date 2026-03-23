@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  @media print {
+    body {
+      background: white !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .no-print {
+      display: none !important;
+    }
+    .print-only {
+      display: block !important;
+    }
+    /* Hide scrollbars and other UI elements */
+    ::-webkit-scrollbar {
+      display: none;
+    }
+    /* Ensure the print container takes full width */
+    .print-container {
+      width: 100% !important;
+      max-width: none !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      border: none !important;
+      box-shadow: none !important;
+    }
+    /* Hide the sidebar and header if they are not marked as no-print */
+    aside, header, nav {
+      display: none !important;
+    }
+    /* Hide the back button and action buttons */
+    .flex.items-center.justify-between:has(button) {
+      display: none !important;
+    }
+  }
+}

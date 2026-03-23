@@ -1,0 +1,5 @@
+{
+  "name": "ShipInvoice CRM",
+  "description": "A minimalist local-first Shipping Invoice CRM with SQLite persistence.",
+  "requestFramePermissions": []
+}
