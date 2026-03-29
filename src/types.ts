@@ -1,5 +1,5 @@
 export type ShippingMethod = 'air' | 'sea' | 'land' | 'road';
-export type InvoiceStatus = 'pending' | 'shipped' | 'delivered' | 'cancelled' | 'quote';
+export type InvoiceStatus = 'pending' | 'shipped' | 'delivered' | 'cancelled';
 export type ItemCategory = 'freight' | 'surcharge' | 'accessorial' | 'other';
 
 export interface InvoiceItem {
@@ -10,6 +10,15 @@ export interface InvoiceItem {
   total: number;
   category?: ItemCategory;
   hs_code?: string;
+}
+
+export interface BDTCharge {
+  id: string;
+  name: string;
+  units: number;
+  amount_usd: number;
+  exchange_rate: number;
+  amount_bdt: number;
 }
 
 export interface Invoice {
@@ -31,12 +40,17 @@ export interface Invoice {
   status: InvoiceStatus;
   total_amount: number;
   items?: InvoiceItem[];
+  bdt_charges?: BDTCharge[];
   created_at?: string;
 
   // Logistics Reference Numbers
-  bol_number?: string;
   awb_number?: string;
-  pro_number?: string;
+  file_ref?: string;
+  vessel_name?: string;
+  voy_no?: string;
+  reg_no?: string;
+  container_type?: string;
+  security_charge?: number;
 
   // Cargo Details
   gross_weight?: number;
@@ -49,6 +63,13 @@ export interface Invoice {
   // Movement Specifics
   pickup_date?: string;
   delivery_date?: string;
+  valid_up_to?: string;
+
+  // Shipping Details
+  bl_no?: string;
+  container_no?: string;
+  package_info?: string;
+  freight_terms?: string;
 
   // International Compliance
   incoterms?: string;
@@ -61,17 +82,7 @@ export interface Invoice {
   vat_amount?: number;
 
   // Workflow Automation
-  is_quote?: boolean;
   pod_url?: string;
-  vendor_bills?: VendorBill[];
-}
-
-export interface VendorBill {
-  id: string;
-  vendor_name: string;
-  amount: number;
-  bill_number: string;
-  date: string;
 }
 
 export interface DashboardStats {

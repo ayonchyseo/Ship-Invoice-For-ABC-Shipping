@@ -63,7 +63,6 @@ export default function InvoiceList({ invoices, onEdit, onDelete, onView, onNew 
             className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-lg text-sm px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#111827]/10 transition-all"
           >
             <option value="all">All Status</option>
-            <option value="quote">Quote</option>
             <option value="pending">Pending</option>
             <option value="shipped">Shipped</option>
             <option value="delivered">Delivered</option>
@@ -94,7 +93,6 @@ export default function InvoiceList({ invoices, onEdit, onDelete, onView, onNew 
                       <span className="text-sm font-semibold text-[#111827]">#{invoice.invoice_number}</span>
                       <div className="flex gap-2 mt-0.5">
                         <span className="text-[10px] text-[#9CA3AF] uppercase tracking-wider">{invoice.shipping_method}</span>
-                        {invoice.bol_number && <span className="text-[10px] text-[#111827] font-medium uppercase tracking-wider">BOL: {invoice.bol_number}</span>}
                         {invoice.awb_number && <span className="text-[10px] text-[#111827] font-medium uppercase tracking-wider">AWB: {invoice.awb_number}</span>}
                       </div>
                     </div>

@@ -13,7 +13,6 @@ export default function Dashboard({ invoices, onViewInvoice }: DashboardProps) {
     total: invoices.length,
     pending: invoices.filter(i => i.status === 'pending' || i.status === 'shipped').length,
     delivered: invoices.filter(i => i.status === 'delivered').length,
-    quotes: invoices.filter(i => i.status === 'quote').length,
   };
 
   const recentInvoices = invoices.slice(0, 5);
@@ -26,7 +25,7 @@ export default function Dashboard({ invoices, onViewInvoice }: DashboardProps) {
       </header>
 
       {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white p-6 rounded-xl border border-[#E5E7EB] shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-[#6B7280]">Total Invoices</span>
@@ -34,16 +33,6 @@ export default function Dashboard({ invoices, onViewInvoice }: DashboardProps) {
           </div>
           <div className="mt-4">
             <span className="text-3xl font-semibold text-[#111827]">{stats.total}</span>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-xl border border-[#E5E7EB] shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-[#6B7280]">Active Quotes</span>
-            <Clock className="w-5 h-5 text-[#6B7280]" />
-          </div>
-          <div className="mt-4">
-            <span className="text-3xl font-semibold text-[#111827]">{stats.quotes}</span>
           </div>
         </div>
 
@@ -157,7 +146,6 @@ function FileTextIcon({ className }: { className?: string }) {
 
 export function StatusBadge({ status }: { status: string }) {
   const styles = {
-    quote: "bg-[#F3F4F6] text-[#374151]",
     pending: "bg-[#FEF3C7] text-[#92400E]",
     shipped: "bg-[#DBEAFE] text-[#1E40AF]",
     delivered: "bg-[#D1FAE5] text-[#065F46]",

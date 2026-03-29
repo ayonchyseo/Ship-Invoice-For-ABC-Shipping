@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { Invoice, InvoiceItem, ShippingMethod, InvoiceStatus, VendorBill } from '../types';
-import { ArrowLeft, Plus, Trash2, Save, Printer, Package } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Invoice, ShippingMethod, InvoiceStatus, BDTCharge } from '../types';
+import { ArrowLeft, Save, Printer, Package, Download, Loader2, Plus, Trash2 } from 'lucide-react';
+import jsPDF from 'jspdf';
+import html2canvas from 'html2canvas';
 
 interface InvoiceEditorProps {
   invoice?: Invoice;
@@ -8,12 +10,19 @@ interface InvoiceEditorProps {
   onCancel: () => void;
 }
 
-const initialItem: InvoiceItem = {
-  description: '',
-  quantity: 1,
-  unit_price: 0,
-  total: 0,
-};
+const initialBDTCharges: BDTCharge[] = [
+  { id: '1', name: 'DELIVERY ORDER', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '2', name: 'VAT ON DELIVERY ORDER', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '3', name: 'ADMINISTRATION', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '4', name: 'DG CHARGE', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '5', name: 'SURVEY AND INSPECTION', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '6', name: 'ISPS (INTERNATIONAL SHIP AND PORT SECURITY)', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '7', name: 'CMC (CONTAINER MONITORING CHARGE)', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '8', name: 'FIRE PERMISSION', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '9', name: 'DETENTION', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '10', name: 'DAMAGE', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+  { id: '11', name: 'MISCELLANEOUS', units: 0, amount_usd: 0, exchange_rate: 0, amount_bdt: 0 },
+];
 
 const initialInvoice: Invoice = {
   invoice_number: `INV-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -32,23 +41,35 @@ const initialInvoice: Invoice = {
   notes: '',
   status: 'pending',
   total_amount: 0,
-  items: [{ ...initialItem }],
-  currency: 'USD',
+  items: [],
+  bdt_charges: [...initialBDTCharges],
+  currency: 'BDT',
   exchange_rate: 1,
   vat_rate: 0,
   vat_amount: 0,
-  is_quote: false,
-  is_commercial_invoice: false,
   gross_weight: 0,
   net_weight: 0,
   dimensions: '',
   volume: 0,
   units_count: 0,
   packaging_type: '',
+  bl_no: '',
+  container_no: '',
+  package_info: '',
+  freight_terms: '',
+  valid_up_to: new Date().toISOString().split('T')[0],
+  file_ref: '',
+  vessel_name: '',
+  voy_no: '',
+  reg_no: '',
+  container_type: '',
+  security_charge: 0,
 };
 
 export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCancel }: InvoiceEditorProps) {
   const [invoice, setInvoice] = useState<Invoice>(existingInvoice || initialInvoice);
+  const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
+  const invoiceRef = useRef<HTMLDivElement>(null);
 
   const handlePrint = () => {
     // Small delay to ensure any pending UI updates are rendered
@@ -57,9 +78,120 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
     }, 100);
   };
 
+  const handleDownloadPDF = async () => {
+    if (!invoiceRef.current) return;
+    
+    setIsGeneratingPDF(true);
+    try {
+      // Wait a bit for any layout shifts to settle
+      await new Promise(resolve => setTimeout(resolve, 300));
+      
+      const element = invoiceRef.current;
+      const canvas = await html2canvas(element, {
+        scale: 4, // Very high scale for crispness
+        useCORS: true,
+        logging: false,
+        backgroundColor: '#ffffff',
+        windowWidth: 1024, // Standard desktop width for consistent layout
+        onclone: (clonedDoc) => {
+          const clonedElement = clonedDoc.querySelector('.print-container') as HTMLElement;
+          if (clonedElement) {
+            clonedElement.style.boxShadow = 'none';
+            clonedElement.style.border = 'none';
+            clonedElement.style.padding = '40px'; // Add some padding for the PDF
+          }
+
+          // Force hide all no-print elements in the clone
+          const noPrintElements = clonedDoc.querySelectorAll('.no-print');
+          noPrintElements.forEach(el => (el as HTMLElement).style.display = 'none');
+
+          // Replace inputs and selects with plain text for a cleaner look
+          const inputs = clonedDoc.querySelectorAll('input, select, textarea');
+          inputs.forEach(input => {
+            const el = input as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+            const parent = el.parentElement;
+            if (parent) {
+              const span = clonedDoc.createElement('span');
+              const placeholder = (el as HTMLInputElement | HTMLTextAreaElement).placeholder || '';
+              span.textContent = el.value || (placeholder && placeholder !== ' ' ? '' : '');
+              
+              // Copy some basic styles to maintain look
+              const style = window.getComputedStyle(el);
+              span.style.fontSize = style.fontSize;
+              span.style.fontWeight = '600'; // Make values slightly bolder for clarity
+              span.style.fontFamily = style.fontFamily;
+              span.style.color = style.color.includes('oklch') ? '#111827' : style.color;
+              span.style.display = 'block'; // Force block display to prevent horizontal overlap
+              span.style.marginTop = '2px'; // Add a tiny gap between label and value
+              span.style.minHeight = '1.2em';
+              span.style.lineHeight = '1.4';
+              span.style.wordBreak = 'break-word'; // Prevent long text from overflowing its container
+              
+              // Also ensure the label is block-level to force the span below it
+              const label = parent.querySelector('label');
+              if (label) {
+                label.style.display = 'block';
+                label.style.marginBottom = '2px';
+              }
+              
+              parent.replaceChild(span, el);
+            }
+          });
+
+          // Fix oklch colors in the entire clone
+          const allElements = clonedDoc.getElementsByTagName('*');
+          for (let i = 0; i < allElements.length; i++) {
+            const el = allElements[i] as HTMLElement;
+            const style = window.getComputedStyle(el);
+            
+            if (style.backgroundColor.includes('oklch')) el.style.backgroundColor = '#ffffff';
+            if (style.color.includes('oklch')) el.style.color = '#111827';
+            if (style.borderColor.includes('oklch')) el.style.borderColor = '#e5e7eb';
+            
+            // Prevent text cutting by ensuring enough line height
+            if (el.innerText && el.children.length === 0) {
+              el.style.lineHeight = '1.5';
+            }
+          }
+        }
+      });
+
+      const imgData = canvas.toDataURL('image/png', 1.0);
+      const pdf = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = pdf.internal.pageSize.getHeight();
+      const imgWidth = canvas.width;
+      const imgHeight = canvas.height;
+      const ratio = Math.min(pdfWidth / imgWidth, pdfHeight / imgHeight);
+      
+      const finalWidth = imgWidth * ratio;
+      const finalHeight = imgHeight * ratio;
+      
+      // Center the image on the PDF page
+      const x = (pdfWidth - finalWidth) / 2;
+      const y = 10; // Small top margin
+
+      pdf.addImage(imgData, 'PNG', x, y, finalWidth, finalHeight, undefined, 'FAST');
+      pdf.save(`${invoice.invoice_number || 'invoice'}.pdf`);
+    } catch (error) {
+      console.error('Error generating PDF:', error);
+      alert('Failed to generate PDF. Please try the Print option instead.');
+    } finally {
+      setIsGeneratingPDF(false);
+    }
+  };
+
   useEffect(() => {
     if (existingInvoice) {
-      setInvoice(existingInvoice);
+      setInvoice({
+        ...existingInvoice,
+        bdt_charges: existingInvoice.bdt_charges || [...initialBDTCharges]
+      });
     }
   }, [existingInvoice]);
 
@@ -68,31 +200,9 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
     setInvoice(prev => ({ ...prev, [name]: value }));
   };
 
-  const handleItemChange = (index: number, field: keyof InvoiceItem, value: any) => {
-    const newItems = [...(invoice.items || [])];
-    const item = { ...newItems[index], [field]: value };
-    
-    if (field === 'quantity' || field === 'unit_price') {
-      item.total = (item.quantity || 0) * (item.unit_price || 0);
-    }
-    
-    newItems[index] = item;
-    
-    const subtotal = newItems.reduce((sum, item) => sum + item.total, 0);
-    const vatAmount = subtotal * (invoice.vat_rate || 0) / 100;
-    const totalAmount = subtotal + vatAmount;
-
-    setInvoice(prev => ({ 
-      ...prev, 
-      items: newItems, 
-      total_amount: totalAmount,
-      vat_amount: vatAmount
-    }));
-  };
-
   const handleVatChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rate = parseFloat(e.target.value) || 0;
-    const subtotal = (invoice.items || []).reduce((sum, item) => sum + item.total, 0);
+    const subtotal = (invoice.bdt_charges || []).reduce((sum, c) => sum + (c.amount_bdt || 0), 0);
     const vatAmount = subtotal * rate / 100;
     const totalAmount = subtotal + vatAmount;
 
@@ -104,32 +214,57 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
     }));
   };
 
-  const convertToInvoice = () => {
-    setInvoice(prev => ({
-      ...prev,
-      status: 'pending',
-      is_quote: false,
-      invoice_number: prev.invoice_number.replace('QT-', 'INV-')
+  const handleBDTChargeChange = (index: number, field: keyof BDTCharge, value: any) => {
+    const newCharges = [...(invoice.bdt_charges || [])];
+    const charge = { ...newCharges[index], [field]: value };
+    
+    if (field === 'units' || field === 'amount_usd' || field === 'exchange_rate') {
+      charge.amount_bdt = (charge.units || 0) * (charge.amount_usd || 0) * (charge.exchange_rate || 0);
+    }
+    
+    newCharges[index] = charge;
+    
+    const subtotal = newCharges.reduce((sum, c) => sum + (c.amount_bdt || 0), 0);
+    const vatAmount = subtotal * (invoice.vat_rate || 0) / 100;
+    const totalAmount = subtotal + vatAmount;
+
+    setInvoice(prev => ({ 
+      ...prev, 
+      bdt_charges: newCharges,
+      total_amount: totalAmount,
+      vat_amount: vatAmount
     }));
   };
 
-  const addItem = () => {
+  const handleAddBDTCharge = () => {
+    const newCharge: BDTCharge = {
+      id: Math.random().toString(36).substr(2, 9),
+      name: '',
+      units: 0,
+      amount_usd: 0,
+      exchange_rate: 0,
+      amount_bdt: 0
+    };
     setInvoice(prev => ({
       ...prev,
-      items: [...(prev.items || []), { ...initialItem }]
+      bdt_charges: [...(prev.bdt_charges || []), newCharge]
     }));
   };
 
-  const removeItem = (index: number) => {
-    const newItems = (invoice.items || []).filter((_, i) => i !== index);
-    const totalAmount = newItems.reduce((sum, item) => sum + item.total, 0);
-    setInvoice(prev => ({ ...prev, items: newItems, total_amount: totalAmount }));
-  };
+  const handleRemoveBDTCharge = (index: number) => {
+    const newCharges = [...(invoice.bdt_charges || [])];
+    newCharges.splice(index, 1);
+    
+    const subtotal = newCharges.reduce((sum, c) => sum + (c.amount_bdt || 0), 0);
+    const vatAmount = subtotal * (invoice.vat_rate || 0) / 100;
+    const totalAmount = subtotal + vatAmount;
 
-  const handleVendorBillChange = (index: number, field: keyof VendorBill, value: any) => {
-    const newBills = [...(invoice.vendor_bills || [])];
-    newBills[index] = { ...newBills[index], [field]: value };
-    setInvoice(prev => ({ ...prev, vendor_bills: newBills }));
+    setInvoice(prev => ({
+      ...prev,
+      bdt_charges: newCharges,
+      total_amount: totalAmount,
+      vat_amount: vatAmount
+    }));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -148,20 +283,24 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
           Back to list
         </button>
         <div className="flex items-center gap-3">
-          {invoice.status === 'quote' && (
-            <button
-              onClick={convertToInvoice}
-              className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 transition-colors shadow-sm"
-            >
-              Convert to Invoice
-            </button>
-          )}
+          <button
+            onClick={handleDownloadPDF}
+            disabled={isGeneratingPDF}
+            className="flex items-center gap-2 px-4 py-2 border border-[#E5E7EB] bg-white text-[#4B5563] rounded-lg text-sm font-medium hover:bg-[#F9FAFB] transition-colors disabled:opacity-50"
+          >
+            {isGeneratingPDF ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            Download PDF
+          </button>
           <button
             onClick={handlePrint}
             className="flex items-center gap-2 px-4 py-2 border border-[#E5E7EB] bg-white text-[#4B5563] rounded-lg text-sm font-medium hover:bg-[#F9FAFB] transition-colors"
           >
             <Printer className="w-4 h-4" />
-            Print / PDF
+            Print
           </button>
           <button
             onClick={handleSubmit}
@@ -173,7 +312,10 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-sm print:shadow-none print:border-none print-container">
+      <div 
+        ref={invoiceRef}
+        className="bg-white rounded-2xl border border-[#E5E7EB] shadow-sm print:shadow-none print:border-none print-container"
+      >
         <form onSubmit={handleSubmit} className="p-8 space-y-12 print:p-12">
           {/* Header Section */}
           <div className="flex flex-col md:flex-row justify-between gap-8">
@@ -183,7 +325,7 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
                   <Package className="text-white w-7 h-7" />
                 </div>
                 <div>
-                  <h1 className="text-2xl font-bold tracking-tight">{invoice.is_commercial_invoice ? 'COMMERCIAL INVOICE' : 'INVOICE'}</h1>
+                  <h1 className="text-2xl font-bold tracking-tight">INVOICE</h1>
                   <div className="flex items-center gap-2 mt-1">
                     <span className="text-xs text-[#9CA3AF] uppercase font-semibold">Number</span>
                     <input
@@ -221,28 +363,16 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
                   <option value="shipped">Shipped</option>
                   <option value="delivered">Delivered</option>
                   <option value="cancelled">Cancelled</option>
-                  <option value="quote">Quote</option>
                 </select>
-              </div>
-              <div className="flex items-center gap-4 mt-2">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={invoice.is_commercial_invoice}
-                    onChange={(e) => setInvoice(prev => ({ ...prev, is_commercial_invoice: e.target.checked }))}
-                    className="rounded border-[#E5E7EB] text-[#111827] focus:ring-[#111827]/10"
-                  />
-                  <span className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Commercial Invoice</span>
-                </label>
               </div>
             </div>
           </div>
 
           {/* Address Section */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
-            <div className="space-y-4">
-              <h3 className="text-xs font-bold text-[#9CA3AF] uppercase tracking-widest border-b border-[#F3F4F6] pb-2">Sender Details</h3>
-              <div className="space-y-3">
+            <div className="space-y-2">
+              <h3 className="text-xs font-bold text-[#9CA3AF] uppercase tracking-widest border-b border-[#E5E7EB] pb-1">Sender Details</h3>
+              <div className="space-y-1">
                 <input
                   type="text"
                   name="sender_name"
@@ -270,9 +400,9 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
               </div>
             </div>
 
-            <div className="space-y-4">
-              <h3 className="text-xs font-bold text-[#9CA3AF] uppercase tracking-widest border-b border-[#F3F4F6] pb-2">Receiver Details</h3>
-              <div className="space-y-3">
+            <div className="space-y-2">
+              <h3 className="text-xs font-bold text-[#9CA3AF] uppercase tracking-widest border-b border-[#E5E7EB] pb-1">Receiver Details</h3>
+              <div className="space-y-1">
                 <input
                   type="text"
                   name="receiver_name"
@@ -297,23 +427,90 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
                   onChange={handleInvoiceChange}
                   className="w-full text-sm placeholder:text-[#D1D5DB] focus:outline-none"
                 />
+                <div className="pt-4 space-y-3 border-t border-[#E5E7EB]">
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Logistics Reference Numbers */}
-          <div className="bg-[#F9FAFB] p-6 rounded-xl border border-[#E5E7EB] grid grid-cols-1 md:grid-cols-3 gap-6 print:bg-white">
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Bill of Lading (BOL)</label>
-              <input
-                type="text"
-                name="bol_number"
-                value={invoice.bol_number || ''}
-                onChange={handleInvoiceChange}
-                className="w-full text-sm bg-transparent focus:outline-none font-medium"
-                placeholder="BOL #"
-              />
+          {/* Logistics Table Section */}
+          <div className="space-y-4 mt-12">
+            <div className="flex justify-between items-center">
+              <div className="text-sm font-bold">To,</div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider">FILE REF:</span>
+                <input
+                  type="text"
+                  name="file_ref"
+                  value={invoice.file_ref || ''}
+                  onChange={handleInvoiceChange}
+                  className="text-sm font-bold border-b border-[#E5E7EB] focus:border-[#111827] focus:outline-none w-48 bg-transparent"
+                  placeholder="REF #"
+                />
+              </div>
             </div>
+
+            <div className="bg-transparent p-4 rounded-xl border border-[#E5E7EB] grid grid-cols-2 md:grid-cols-5 gap-4">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Vessel Name</label>
+                <input
+                  type="text"
+                  name="vessel_name"
+                  value={invoice.vessel_name || ''}
+                  onChange={handleInvoiceChange}
+                  className="w-full text-sm bg-transparent focus:outline-none font-medium uppercase"
+                  placeholder="Vessel Name"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Voy. No</label>
+                <input
+                  type="text"
+                  name="voy_no"
+                  value={invoice.voy_no || ''}
+                  onChange={handleInvoiceChange}
+                  className="w-full text-sm bg-transparent focus:outline-none font-medium uppercase"
+                  placeholder="Voy. No"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Reg. No</label>
+                <input
+                  type="text"
+                  name="reg_no"
+                  value={invoice.reg_no || ''}
+                  onChange={handleInvoiceChange}
+                  className="w-full text-sm bg-transparent focus:outline-none font-medium uppercase"
+                  placeholder="Reg. No"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Type</label>
+                <input
+                  type="text"
+                  name="container_type"
+                  value={invoice.container_type || ''}
+                  onChange={handleInvoiceChange}
+                  className="w-full text-sm bg-transparent focus:outline-none font-medium uppercase"
+                  placeholder="Type"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Security Charge</label>
+                <input
+                  type="number"
+                  name="security_charge"
+                  value={invoice.security_charge || ''}
+                  onChange={handleInvoiceChange}
+                  className="w-full text-sm bg-transparent focus:outline-none font-medium"
+                  placeholder="0.00"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Shipping & Reference Numbers */}
+          <div className="bg-transparent p-4 rounded-xl border border-[#E5E7EB] grid grid-cols-1 md:grid-cols-1 gap-4">
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Airway Bill (AWB)</label>
               <input
@@ -325,21 +522,10 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
                 placeholder="AWB #"
               />
             </div>
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">PRO Number</label>
-              <input
-                type="text"
-                name="pro_number"
-                value={invoice.pro_number || ''}
-                onChange={handleInvoiceChange}
-                className="w-full text-sm bg-transparent focus:outline-none font-medium"
-                placeholder="PRO #"
-              />
-            </div>
           </div>
 
           {/* Shipping Details */}
-          <div className="bg-[#F9FAFB] p-6 rounded-xl border border-[#E5E7EB] grid grid-cols-2 md:grid-cols-5 gap-6 print:bg-white">
+          <div className="bg-transparent p-4 rounded-xl border border-[#E5E7EB] grid grid-cols-2 md:grid-cols-5 gap-4">
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Origin</label>
               <input
@@ -352,13 +538,16 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
             </div>
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Destination</label>
-              <input
-                type="text"
+              <select
                 name="destination"
                 value={invoice.destination}
                 onChange={handleInvoiceChange}
                 className="w-full text-sm bg-transparent focus:outline-none font-medium"
-              />
+              >
+                <option value="">Select Destination</option>
+                <option value="Chittagong Sea Port, Dhaka">Chittagong Sea Port, Dhaka</option>
+                <option value="ICD Kamalapur, Dhaka">ICD Kamalapur, Dhaka</option>
+              </select>
             </div>
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Shipping Method</label>
@@ -375,21 +564,11 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
               </select>
             </div>
             <div className="space-y-1">
-              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Pick-up Date</label>
+              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Valid Up To</label>
               <input
                 type="date"
-                name="pickup_date"
-                value={invoice.pickup_date || ''}
-                onChange={handleInvoiceChange}
-                className="w-full text-sm bg-transparent focus:outline-none font-medium"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Delivery Date</label>
-              <input
-                type="date"
-                name="delivery_date"
-                value={invoice.delivery_date || ''}
+                name="valid_up_to"
+                value={invoice.valid_up_to || ''}
                 onChange={handleInvoiceChange}
                 className="w-full text-sm bg-transparent focus:outline-none font-medium"
               />
@@ -397,7 +576,7 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
           </div>
 
           {/* Cargo Details */}
-          <div className="bg-[#F9FAFB] p-6 rounded-xl border border-[#E5E7EB] grid grid-cols-2 md:grid-cols-6 gap-6 print:bg-white">
+          <div className="bg-transparent p-4 rounded-xl border border-[#E5E7EB] grid grid-cols-2 md:grid-cols-6 gap-4">
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Gross Weight (kg)</label>
               <input
@@ -430,7 +609,7 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
               />
             </div>
             <div className="space-y-1">
-              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Volume (m³)</label>
+              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">CBM (m³)</label>
               <input
                 type="number"
                 name="volume"
@@ -451,21 +630,26 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
             </div>
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Packaging</label>
-              <input
-                type="text"
+              <select
                 name="packaging_type"
                 value={invoice.packaging_type || ''}
                 onChange={handleInvoiceChange}
                 className="w-full text-sm bg-transparent focus:outline-none font-medium"
-                placeholder="Pallets, Crates..."
-              />
+              >
+                <option value="">Select Packaging</option>
+                <option value="Package">Package</option>
+                <option value="Roll">Roll</option>
+                <option value="Carton">Carton</option>
+                <option value="Pallets">Pallets</option>
+                <option value="Sheet">Sheet</option>
+              </select>
             </div>
           </div>
 
           {/* International Compliance */}
-          <div className="bg-[#F9FAFB] p-6 rounded-xl border border-[#E5E7EB] grid grid-cols-2 md:grid-cols-4 gap-6 print:bg-white">
+          <div className="bg-transparent p-4 rounded-xl border border-[#E5E7EB] grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="space-y-1">
-              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Incoterms 2020</label>
+              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Incoterms</label>
               <select
                 name="incoterms"
                 value={invoice.incoterms || ''}
@@ -477,7 +661,21 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
                 <option value="FCA">FCA - Free Carrier</option>
                 <option value="FOB">FOB - Free On Board</option>
                 <option value="CIF">CIF - Cost, Insurance and Freight</option>
+                <option value="CFR">CFR - Cost and Freight</option>
                 <option value="DDP">DDP - Delivered Duty Paid</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Freight Terms</label>
+              <select
+                name="freight_terms"
+                value={invoice.freight_terms || ''}
+                onChange={handleInvoiceChange}
+                className="w-full text-sm bg-transparent focus:outline-none font-medium"
+              >
+                <option value="">Select Freight Terms</option>
+                <option value="Freight Prepaid">Freight Prepaid</option>
+                <option value="Freight Collect">Freight Collect</option>
               </select>
             </div>
             <div className="space-y-1">
@@ -500,226 +698,93 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
                 className="w-full text-sm bg-transparent focus:outline-none font-medium"
               />
             </div>
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Currency</label>
-              <select
-                name="currency"
-                value={invoice.currency || 'USD'}
-                onChange={handleInvoiceChange}
-                className="w-full text-sm bg-transparent focus:outline-none font-medium"
-              >
-                <option value="USD">USD - US Dollar</option>
-                <option value="EUR">EUR - Euro</option>
-                <option value="GBP">GBP - British Pound</option>
-                <option value="CNY">CNY - Chinese Yuan</option>
-                <option value="JPY">JPY - Japanese Yen</option>
-                <option value="CAD">CAD - Canadian Dollar</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Exchange Rate (1 USD = ?)</label>
-              <input
-                type="number"
-                step="0.0001"
-                name="exchange_rate"
-                value={invoice.exchange_rate || 1}
-                onChange={(e) => setInvoice(prev => ({ ...prev, exchange_rate: parseFloat(e.target.value) || 1 }))}
-                className="w-full text-sm bg-transparent focus:outline-none font-medium"
-                placeholder="1.0000"
-              />
-            </div>
           </div>
 
-          {/* Workflow Automation & POD */}
-          <div className="bg-[#F9FAFB] p-6 rounded-xl border border-[#E5E7EB] space-y-6 print:bg-white">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Proof of Delivery (POD) URL</label>
-                <input
-                  type="text"
-                  name="pod_url"
-                  value={invoice.pod_url || ''}
-                  onChange={handleInvoiceChange}
-                  className="w-full text-sm bg-transparent focus:outline-none font-medium"
-                  placeholder="https://..."
-                />
-              </div>
-              <div className="flex items-center gap-4">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={invoice.is_quote}
-                    onChange={(e) => setInvoice(prev => ({ ...prev, is_quote: e.target.checked }))}
-                    className="rounded border-[#E5E7EB] text-[#111827] focus:ring-[#111827]/10"
-                  />
-                  <span className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-wider">Is Quote</span>
-                </label>
-              </div>
-            </div>
 
-            <div className="space-y-4">
-              <h3 className="text-xs font-bold text-[#9CA3AF] uppercase tracking-widest border-b border-[#E5E7EB] pb-2">Third-Party Cost Capture (Vendor Bills)</h3>
-              <div className="space-y-3">
-                {(invoice.vendor_bills || []).map((bill, index) => (
-                  <div key={bill.id} className="flex items-center gap-4 bg-white p-3 rounded-lg border border-[#E5E7EB] print:border-none print:p-0">
-                    <div className="flex-1 grid grid-cols-1 md:grid-cols-4 gap-4">
-                      <div className="space-y-1">
-                        <label className="text-[8px] font-bold text-[#9CA3AF] uppercase tracking-wider">Vendor</label>
+
+
+          {/* BDT Charges Table Section */}
+          <div className="space-y-4">
+            <h3 className="text-xs font-bold text-[#9CA3AF] uppercase tracking-widest border-b border-[#E5E7EB] pb-2">BDT Charges</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-widest border-b border-[#E5E7EB]">
+                    <th className="pb-4 font-bold w-10">Sl.</th>
+                    <th className="pb-4 font-bold">Charges</th>
+                    <th className="pb-4 font-bold w-20 text-center">Units</th>
+                    <th className="pb-4 font-bold w-24 text-right">Amt (USD)</th>
+                    <th className="pb-4 font-bold w-24 text-right">Ex. Rate</th>
+                    <th className="pb-4 font-bold w-32 text-right">Amt (BDT)</th>
+                    <th className="pb-4 font-bold w-10 no-print"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F3F4F6]">
+                  {invoice.bdt_charges?.map((charge, index) => (
+                    <tr key={charge.id} className="group">
+                      <td className="py-3 text-xs text-[#6B7280]">{index + 1}.</td>
+                      <td className="py-3">
                         <input
                           type="text"
-                          value={bill.vendor_name}
-                          onChange={(e) => handleVendorBillChange(index, 'vendor_name', e.target.value)}
-                          className="w-full text-xs font-medium bg-transparent focus:outline-none border-b border-transparent hover:border-[#E5E7EB] focus:border-[#111827]"
-                          placeholder="Vendor Name"
+                          value={charge.name}
+                          onChange={(e) => handleBDTChargeChange(index, 'name', e.target.value)}
+                          className="w-full text-xs font-medium text-[#111827] focus:outline-none bg-transparent border-b border-transparent hover:border-[#E5E7EB] focus:border-[#111827]"
+                          placeholder="Charge Name"
                         />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-[8px] font-bold text-[#9CA3AF] uppercase tracking-wider">Bill #</label>
-                        <input
-                          type="text"
-                          value={bill.bill_number}
-                          onChange={(e) => handleVendorBillChange(index, 'bill_number', e.target.value)}
-                          className="w-full text-xs font-medium bg-transparent focus:outline-none border-b border-transparent hover:border-[#E5E7EB] focus:border-[#111827]"
-                          placeholder="Bill #"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-[8px] font-bold text-[#9CA3AF] uppercase tracking-wider">Date</label>
-                        <input
-                          type="date"
-                          value={bill.date}
-                          onChange={(e) => handleVendorBillChange(index, 'date', e.target.value)}
-                          className="w-full text-xs font-medium bg-transparent focus:outline-none border-b border-transparent hover:border-[#E5E7EB] focus:border-[#111827]"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-[8px] font-bold text-[#9CA3AF] uppercase tracking-wider">Amount</label>
+                      </td>
+                      <td className="py-3 text-center">
                         <input
                           type="number"
-                          value={bill.amount}
-                          onChange={(e) => handleVendorBillChange(index, 'amount', parseFloat(e.target.value) || 0)}
-                          className="w-full text-xs font-medium bg-transparent focus:outline-none border-b border-transparent hover:border-[#E5E7EB] focus:border-[#111827]"
+                          value={charge.units || ''}
+                          onChange={(e) => handleBDTChargeChange(index, 'units', parseFloat(e.target.value) || 0)}
+                          className="w-16 text-xs text-center focus:outline-none bg-transparent border-b border-transparent hover:border-[#E5E7EB] focus:border-[#111827]"
+                          placeholder="0"
+                        />
+                      </td>
+                      <td className="py-3 text-right">
+                        <input
+                          type="number"
+                          value={charge.amount_usd || ''}
+                          onChange={(e) => handleBDTChargeChange(index, 'amount_usd', parseFloat(e.target.value) || 0)}
+                          className="w-20 text-xs text-right focus:outline-none bg-transparent border-b border-transparent hover:border-[#E5E7EB] focus:border-[#111827]"
                           placeholder="0.00"
                         />
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const newBills = (invoice.vendor_bills || []).filter((_, i) => i !== index);
-                        setInvoice(prev => ({ ...prev, vendor_bills: newBills }));
-                      }}
-                      className="p-1 text-[#D1D5DB] hover:text-red-500 transition-colors print:hidden"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const newBill: VendorBill = {
-                      id: Math.random().toString(36).substr(2, 9),
-                      vendor_name: '',
-                      bill_number: '',
-                      date: new Date().toISOString().split('T')[0],
-                      amount: 0
-                    };
-                    setInvoice(prev => ({ ...prev, vendor_bills: [...(prev.vendor_bills || []), newBill] }));
-                  }}
-                  className="text-[10px] font-bold text-[#6B7280] hover:text-[#111827] uppercase tracking-wider flex items-center gap-1 print:hidden"
-                >
-                  <Plus className="w-3 h-3" /> Add Vendor Bill
-                </button>
-              </div>
+                      </td>
+                      <td className="py-3 text-right">
+                        <input
+                          type="number"
+                          value={charge.exchange_rate || ''}
+                          onChange={(e) => handleBDTChargeChange(index, 'exchange_rate', parseFloat(e.target.value) || 0)}
+                          className="w-20 text-xs text-right focus:outline-none bg-transparent border-b border-transparent hover:border-[#E5E7EB] focus:border-[#111827]"
+                          placeholder="0.00"
+                        />
+                      </td>
+                      <td className="py-3 text-right">
+                        <span className="text-xs font-bold text-[#111827]">
+                          {charge.amount_bdt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </span>
+                      </td>
+                      <td className="py-3 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBDTCharge(index)}
+                          className="p-1 text-[#9CA3AF] hover:text-[#EF4444] transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </div>
-          <div className="space-y-4">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="text-[10px] font-bold text-[#9CA3AF] uppercase tracking-widest border-b border-[#E5E7EB]">
-                  <th className="pb-4 font-bold">Category</th>
-                  <th className="pb-4 font-bold">Description</th>
-                  <th className="pb-4 font-bold w-24 text-center">Qty</th>
-                  <th className="pb-4 font-bold w-32 text-right">Unit Price</th>
-                  <th className="pb-4 font-bold w-32 text-right">Total</th>
-                  <th className="pb-4 w-10 print:hidden"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#F3F4F6]">
-                {invoice.items?.map((item, index) => (
-                  <tr key={index} className="group">
-                    <td className="py-4 w-32">
-                      <select
-                        value={item.category || 'freight'}
-                        onChange={(e) => handleItemChange(index, 'category', e.target.value)}
-                        className="w-full text-xs bg-transparent focus:outline-none font-medium"
-                      >
-                        <option value="freight">Freight</option>
-                        <option value="surcharge">Surcharge</option>
-                        <option value="accessorial">Accessorial</option>
-                        <option value="other">Other</option>
-                      </select>
-                    </td>
-                    <td className="py-4">
-                      <div className="flex flex-col gap-1">
-                        <input
-                          type="text"
-                          value={item.description}
-                          onChange={(e) => handleItemChange(index, 'description', e.target.value)}
-                          placeholder="Item description..."
-                          className="w-full text-sm focus:outline-none"
-                        />
-                        <input
-                          type="text"
-                          value={item.hs_code || ''}
-                          onChange={(e) => handleItemChange(index, 'hs_code', e.target.value)}
-                          placeholder="HS Code"
-                          className="w-full text-[10px] text-[#9CA3AF] focus:outline-none bg-transparent"
-                        />
-                      </div>
-                    </td>
-                    <td className="py-4 text-center">
-                      <input
-                        type="number"
-                        value={item.quantity}
-                        onChange={(e) => handleItemChange(index, 'quantity', parseInt(e.target.value) || 0)}
-                        className="w-16 text-sm text-center focus:outline-none bg-transparent"
-                      />
-                    </td>
-                    <td className="py-4 text-right">
-                      <input
-                        type="number"
-                        value={item.unit_price}
-                        onChange={(e) => handleItemChange(index, 'unit_price', parseFloat(e.target.value) || 0)}
-                        className="w-24 text-sm text-right focus:outline-none bg-transparent"
-                      />
-                    </td>
-                    <td className="py-4 text-right">
-                      <span className="text-sm font-medium">
-                        ${item.total.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                      </span>
-                    </td>
-                    <td className="py-4 text-right print:hidden">
-                      <button
-                        type="button"
-                        onClick={() => removeItem(index)}
-                        className="p-1 text-[#D1D5DB] hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
             <button
               type="button"
-              onClick={addItem}
-              className="flex items-center gap-2 text-xs font-bold text-[#6B7280] hover:text-[#111827] transition-colors uppercase tracking-wider print:hidden"
+              onClick={handleAddBDTCharge}
+              className="flex items-center gap-2 text-xs font-bold text-[#111827] hover:text-[#4B5563] transition-colors no-print"
             >
               <Plus className="w-4 h-4" />
-              Add Item
+              Add More
             </button>
           </div>
 
@@ -733,14 +798,14 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
                 onChange={handleInvoiceChange}
                 placeholder="Additional instructions or notes..."
                 rows={4}
-                className="w-full text-sm bg-[#F9FAFB] p-4 rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#111827]/10 resize-none print:bg-white"
+                className="w-full text-sm bg-transparent p-4 rounded-xl border border-[#E5E7EB] focus:outline-none focus:ring-2 focus:ring-[#111827]/10 resize-none"
               />
             </div>
 
             <div className="w-full md:w-64 space-y-3">
               <div className="flex justify-between items-center text-sm">
                 <span className="text-[#6B7280]">Subtotal</span>
-                <span className="font-medium">${((invoice.items || []).reduce((sum, item) => sum + item.total, 0)).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                <span className="font-medium">{(invoice.bdt_charges || []).reduce((sum, c) => sum + (c.amount_bdt || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} BDT</span>
               </div>
               <div className="flex justify-between items-center text-sm gap-4">
                 <span className="text-[#6B7280]">Tax (%)</span>
@@ -753,24 +818,12 @@ export default function InvoiceEditor({ invoice: existingInvoice, onSave, onCanc
               </div>
               <div className="flex justify-between items-center text-sm">
                 <span className="text-[#6B7280]">Tax Amount</span>
-                <span className="font-medium">${(invoice.vat_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                <span className="font-medium">{(invoice.vat_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} BDT</span>
               </div>
-              {(invoice.vendor_bills || []).length > 0 && (
-                <div className="flex justify-between items-center text-sm text-emerald-600 font-medium">
-                  <span>Vendor Costs</span>
-                  <span>${(invoice.vendor_bills || []).reduce((sum, bill) => sum + bill.amount, 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                </div>
-              )}
               <div className="flex justify-between items-center pt-3 border-t border-[#E5E7EB]">
                 <span className="text-lg font-bold">Total ({invoice.currency})</span>
-                <span className="text-lg font-bold">${invoice.total_amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                <span className="text-lg font-bold">{invoice.total_amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} BDT</span>
               </div>
-              {invoice.currency !== 'USD' && (
-                <div className="flex justify-between items-center pt-1 text-xs text-[#6B7280]">
-                  <span>Total (USD)</span>
-                  <span>${(invoice.total_amount / (invoice.exchange_rate || 1)).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                </div>
-              )}
             </div>
           </div>
         </form>
